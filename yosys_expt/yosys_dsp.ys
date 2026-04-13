@@ -1,0 +1,68 @@
+# Yosys synthesis script for design
+# Read verilog files
+read_verilog -nolatches ./mac_unit.v
+
+# Technology mapping
+# Hierarchy and RTL elaboration
+hierarchy -top mac_unit
+proc                          # converts always block → $dff + $mux cells
+
+# Visualise RTL before any mapping
+show -colors 2 -stretch -format svg -prefix mac_rtl -viewer none
+
+
+# ---- DSP MAPPING (must happen before abc) ----
+# Catch multiplier pattern before abc can decompose it into LUTs
+wreduce                       # reduce bit widths where possible — helps DSP pattern matching
+#techmap -map +/mul2dsp.v      # map a*b → DSP primitive
+techmap -map +/mul2dsp.v \
+    -D DSP_A_MAXWIDTH=8  \
+    -D DSP_B_MAXWIDTH=8  \
+    -D DSP_A_MINWIDTH=2  \
+    -D DSP_B_MINWIDTH=2  \
+    -D DSP_Y_MINWIDTH=11 \
+    -D DSP_NAME=$__MUL8X8
+
+opt_clean
+
+# ---- FLOP MAPPING ----
+techmap -D NO_LUT -map +/adff2dff.v   # normalise any async flops → sync DFFs
+
+
+
+# Synthesis
+flatten
+opt_expr
+opt_clean
+check
+opt -nodffe -nosdff
+fsm
+opt -nodffe -nosdff
+wreduce
+peepopt
+opt_clean
+opt -nodffe -nosdff
+memory -nomap
+opt_clean
+opt -fast -full -nodffe -nosdff
+memory_map
+opt -full -nodffe -nosdff
+techmap
+opt -fast -nodffe -nosdff
+clean
+
+# LUT mapping
+abc -lut 6
+
+# ---- Reports ----
+stat                          # check DSP count vs LUT count
+check
+
+# Check
+synth -run check
+
+# Clean and output blif
+opt_clean -purge
+write_blif mac_yosys_out.blif
+#visualize the deisgn
+show -colors 2 -stretch -format svg -prefix mac_mapped
